@@ -8,14 +8,48 @@ on:
     branches: [main]
   workflow_dispatch: # manual "Run workflow" button
   schedule:
-    - cron: "0 6 * * 1" # weekly Monday 06:00 UTC — picks up upstream Vencord changes
+    - cron: "0 6 * * *" # daily 06:00 UTC — rebuilds only if upstream Vencord changed
 
 permissions:
   contents: write # needed to create/update the release
   actions: write # needed to re-enable this workflow (keepalive)
 
 jobs:
+  # Scheduled runs compare Vencord's newest commit with the one the release was built from.
+  # Pushes and manual runs always build.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - name: Check for Vencord changes
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          upstream=$(gh api repos/Vendicated/Vencord/commits/main --jq .sha)
+          built=$(gh release view latest -R ${{ github.repository }} --json body --jq .body | grep -oE 'Vencord@[0-9a-f]{40}' | cut -d@ -f2 || true)
+          echo "upstream=$upstream built=$built"
+          if [ "$upstream" = "$built" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # GitHub auto-disables scheduled workflows after 60 days without repo
+      # activity; re-enabling via the API resets that timer.
+      - name: Keepalive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable build.yml -R ${{ github.repository }}
+
   build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout plugins
@@ -28,6 +62,10 @@ jobs:
         with:
           repository: Vendicated/Vencord
           path: Vencord
+
+      - name: Get Vencord commit
+        id: vencord
+        run: echo "sha=$(git -C Vencord rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Copy plugins into userplugins
         run: |
@@ -69,14 +107,9 @@ jobs:
             Auto-built Vencord including the VoiceConnectSound and StreamDock plugins.
 
             **To install:** download **vencord_install.bat** and double-click it. (No build tools needed.)
+
+            Built from Vendicated/Vencord@${{ steps.vencord.outputs.sha }}
           files: |
             dist.zip
             plugin/installer-core.ps1
             plugin/vencord_install.bat
-
-      # GitHub auto-disables scheduled workflows after 60 days without repo
-      # activity; re-enabling via the API resets that timer.
-      - name: Keepalive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow enable build.yml -R ${{ github.repository }}
