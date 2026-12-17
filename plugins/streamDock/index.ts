@@ -9,7 +9,7 @@ import { definePluginSettings, migratePluginSettings, PlainSettings, Settings } 
 import definePlugin, { OptionType } from "@utils/types";
 import { extractAndLoadChunksLazy, findByCodeLazy, findCssClasses } from "@webpack";
 import type { ApplicationStream } from "@vencord/discord-types";
-import { ApplicationStreamingStore, ChannelRouter, ChannelStore, ContextMenuApi, GuildMemberStore, Menu, PresenceStore, React, SelectedChannelStore, UserStore } from "@webpack/common";
+import { ApplicationStreamingStore, ChannelStore, ContextMenuApi, GuildMemberStore, Menu, NavigationRouter, PresenceStore, React, SelectedChannelStore, UserStore } from "@webpack/common";
 import type { UIEvent } from "react";
 
 // Discord's class names are hashed (e.g. "pictureInPictureWindow_a1b2c3"), so match on the prefix.
@@ -444,10 +444,17 @@ function isVoiceChannel(channelId: string | null | undefined) {
     return type === GUILD_VOICE || type === GUILD_STAGE_VOICE;
 }
 
+// Navigate by URL. Vencord's ChannelRouter lookup broke when Discord's Dec 2026 update moved the
+// code it matches on into a helper; NavigationRouter matches a long-standing log message instead.
+function goToChannel(channelId: string) {
+    const guildId = ChannelStore.getChannel(channelId)?.guild_id ?? "@me";
+    NavigationRouter.transitionTo(`/channels/${guildId}/${channelId}`);
+}
+
 function returnToChat() {
     watchStartedAt = 0;
     if (lastTextChannelId && isVoiceChannel(SelectedChannelStore.getChannelId()))
-        ChannelRouter.transitionToChannel(lastTextChannelId);
+        goToChannel(lastTextChannelId);
 }
 
 // Discord's own tooltip classes, so ours look the same; null if they can't be found
@@ -813,13 +820,13 @@ const streamContextPatch: NavContextMenuPatchCallback = children => {
 
 function openFullView() {
     const channelId = getWatchedStream()?.channelId ?? SelectedChannelStore.getVoiceChannelId();
-    if (channelId) ChannelRouter.transitionToChannel(channelId);
+    if (channelId) goToChannel(channelId);
 }
 
 function dockFromFullView() {
     if (!lastTextChannelId) return;
     forceDock = true;
-    ChannelRouter.transitionToChannel(lastTextChannelId);
+    goToChannel(lastTextChannelId);
 }
 
 // Show a Dock button over the call view while it's showing the stream we're watching
